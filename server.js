@@ -1,0 +1,55 @@
+const express = require('express');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+// uploads folder agar nahi hai to bana do
+const uploadDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir);
+}
+
+// File storage setup — unique naam se save hogi har photo
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, uploadDir);
+    },
+    filename: (req, file, cb) => {
+        const uniqueName = `capture_${Date.now()}.jpg`;
+        cb(null, uniqueName);
+    }
+});
+
+const upload = multer({ storage: storage });
+
+// Health check route — browser mein khol ke check kar sakte ho server chal raha hai ya nahi
+app.get('/', (req, res) => {
+    res.send('Anti-theft upload server is running.');
+});
+
+// Upload route — app isi pe photo bhejegi
+app.post('/upload', upload.single('photo'), (req, res) => {
+    if (!req.file) {
+        return res.status(400).json({ status: 'error', message: 'No file received' });
+    }
+    console.log('Photo received:', req.file.filename);
+    res.json({ status: 'success', file: req.file.filename });
+});
+
+// Saari uploaded photos dekhne ke liye (list)
+app.get('/photos', (req, res) => {
+    fs.readdir(uploadDir, (err, files) => {
+        if (err) return res.status(500).json({ error: 'Could not list files' });
+        res.json({ files });
+    });
+});
+
+// Ek specific photo view karne ke liye
+app.use('/uploads', express.static(uploadDir));
+
+app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+});
