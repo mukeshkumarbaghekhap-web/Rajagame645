@@ -2,9 +2,14 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const cors = require('cors');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// CORS enable karo — warna dashboard website (Netlify ya kahin aur se)
+// fetch() call karte waqt "Failed to fetch" error dega
+app.use(cors());
 
 // uploads folder agar nahi hai to bana do
 const uploadDir = path.join(__dirname, 'uploads');
