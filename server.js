@@ -44,12 +44,37 @@ app.post('/upload', upload.single('photo'), (req, res) => {
     res.json({ status: 'success', file: req.file.filename });
 });
 
-// Saari uploaded photos dekhne ke liye (list)
+// Saari uploaded photos dekhne ke liye (list) — live.jpg ko list mein mat dikhao
 app.get('/photos', (req, res) => {
     fs.readdir(uploadDir, (err, files) => {
         if (err) return res.status(500).json({ error: 'Could not list files' });
-        res.json({ files });
+        const filtered = files.filter((f) => f !== 'live.jpg');
+        res.json({ files: filtered });
     });
+});
+
+// ─── Live preview ──────────────────────────────────────────
+// Phone har 1.5 second mein frame yahan bhejta hai — hamesha
+// "live.jpg" naam se overwrite hoti hai (alag file nahi banti)
+const liveUpload = multer({ storage: multer.memoryStorage() });
+
+app.post('/live-preview', liveUpload.single('photo'), (req, res) => {
+    if (!req.file) {
+        return res.status(400).json({ status: 'error', message: 'No file received' });
+    }
+    fs.writeFile(path.join(uploadDir, 'live.jpg'), req.file.buffer, (err) => {
+        if (err) return res.status(500).json({ status: 'error' });
+        res.json({ status: 'success' });
+    });
+});
+
+// Dashboard yahan se baar-baar fetch karega live frame dekhne ke liye
+app.get('/live-preview', (req, res) => {
+    const filePath = path.join(uploadDir, 'live.jpg');
+    if (!fs.existsSync(filePath)) {
+        return res.status(404).send('No live preview yet');
+    }
+    res.sendFile(filePath);
 });
 
 // Ek specific photo view karne ke liye
