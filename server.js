@@ -55,6 +55,43 @@ app.get('/photos', (req, res) => {
 // Ek specific photo view karne ke liye
 app.use('/uploads', express.static(uploadDir));
 
+// Ek photo delete karne ke liye
+app.delete('/photos/:filename', (req, res) => {
+    // path.basename() se filename sanitize karo — folder traversal (../) se bachne ke liye
+    const safeName = path.basename(req.params.filename);
+    const filePath = path.join(uploadDir, safeName);
+
+    fs.unlink(filePath, (err) => {
+        if (err) {
+            return res.status(404).json({ status: 'error', message: 'File not found' });
+        }
+        console.log('Photo deleted:', safeName);
+        res.json({ status: 'success', file: safeName });
+    });
+});
+
+// Saari photos ek saath delete karne ke liye
+app.delete('/photos', (req, res) => {
+    fs.readdir(uploadDir, (err, files) => {
+        if (err) return res.status(500).json({ status: 'error', message: 'Could not list files' });
+
+        let deleted = 0;
+        if (files.length === 0) {
+            return res.json({ status: 'success', deleted: 0 });
+        }
+
+        files.forEach((file) => {
+            fs.unlink(path.join(uploadDir, file), () => {
+                deleted++;
+                if (deleted === files.length) {
+                    console.log(`${deleted} photos deleted`);
+                    res.json({ status: 'success', deleted });
+                }
+            });
+        });
+    });
+});
+
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 });
