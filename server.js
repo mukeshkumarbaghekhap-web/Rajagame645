@@ -1,122 +1,117 @@
 const express = require('express');
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
-const cors = require('cors');
+const multer  = require('multer');
+const path    = require('path');
+const fs      = require('fs');
+const cors    = require('cors');
 
-const app = express();
+const app  = express();
 const PORT = process.env.PORT || 3000;
 
-// CORS enable karo — warna dashboard website (Netlify ya kahin aur se)
-// fetch() call karte waqt "Failed to fetch" error dega
 app.use(cors());
 
-// uploads folder agar nahi hai to bana do
 const uploadDir = path.join(__dirname, 'uploads');
-if (!fs.existsSync(uploadDir)) {
-    fs.mkdirSync(uploadDir);
-}
+const mediaDir  = path.join(__dirname, 'media');
+[uploadDir, mediaDir].forEach(d => { if (!fs.existsSync(d)) fs.mkdirSync(d); });
 
-// File storage setup — unique naam se save hogi har photo
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        cb(null, uploadDir);
-    },
-    filename: (req, file, cb) => {
-        const uniqueName = `capture_${Date.now()}.jpg`;
-        cb(null, uniqueName);
-    }
+// ─── Photo storage ────────────────────────────────────────────────────────
+const photoStorage = multer.diskStorage({
+    destination: (req, file, cb) => cb(null, uploadDir),
+    filename:    (req, file, cb) => cb(null, file.originalname || `capture_${Date.now()}.jpg`)
 });
+const upload = multer({ storage: photoStorage });
 
-const upload = multer({ storage: storage });
-
-// Health check route — browser mein khol ke check kar sakte ho server chal raha hai ya nahi
-app.get('/', (req, res) => {
-    res.send('Anti-theft upload server is running.');
+// ─── Media storage (video/audio) ──────────────────────────────────────────
+const mediaStorage = multer.diskStorage({
+    destination: (req, file, cb) => cb(null, mediaDir),
+    filename:    (req, file, cb) => cb(null, file.originalname || `media_${Date.now()}`)
 });
+const uploadMedia = multer({ storage: mediaStorage, limits: { fileSize: 100 * 1024 * 1024 } }); // 100MB max
 
-// Upload route — app isi pe photo bhejegi
+// ─── Live preview (memory) ────────────────────────────────────────────────
+const liveUpload = multer({ storage: multer.memoryStorage() });
+
+// Health check
+app.get('/', (req, res) => res.send('Anti-theft server is running.'));
+
+// ─── Photos ───────────────────────────────────────────────────────────────
 app.post('/upload', upload.single('photo'), (req, res) => {
-    if (!req.file) {
-        return res.status(400).json({ status: 'error', message: 'No file received' });
-    }
-    console.log('Photo received:', req.file.filename);
+    if (!req.file) return res.status(400).json({ status: 'error', message: 'No file' });
+    console.log('Photo:', req.file.filename);
     res.json({ status: 'success', file: req.file.filename });
 });
 
-// Saari uploaded photos dekhne ke liye (list) — live.jpg ko list mein mat dikhao
 app.get('/photos', (req, res) => {
     fs.readdir(uploadDir, (err, files) => {
-        if (err) return res.status(500).json({ error: 'Could not list files' });
-        const filtered = files.filter((f) => f !== 'live.jpg');
-        res.json({ files: filtered });
+        if (err) return res.status(500).json({ error: 'Could not list' });
+        res.json({ files: files.filter(f => f !== 'live.jpg') });
     });
 });
 
-// ─── Live preview ──────────────────────────────────────────
-// Phone har 1.5 second mein frame yahan bhejta hai — hamesha
-// "live.jpg" naam se overwrite hoti hai (alag file nahi banti)
-const liveUpload = multer({ storage: multer.memoryStorage() });
+app.use('/uploads', express.static(uploadDir));
 
+app.delete('/photos/:filename', (req, res) => {
+    const name = path.basename(req.params.filename);
+    fs.unlink(path.join(uploadDir, name), err => {
+        if (err) return res.status(404).json({ status: 'error' });
+        res.json({ status: 'success' });
+    });
+});
+
+app.delete('/photos', (req, res) => {
+    fs.readdir(uploadDir, (err, files) => {
+        if (err) return res.status(500).json({ status: 'error' });
+        const toDelete = files.filter(f => f !== 'live.jpg');
+        if (!toDelete.length) return res.json({ status: 'success', deleted: 0 });
+        let done = 0;
+        toDelete.forEach(f => fs.unlink(path.join(uploadDir, f), () => {
+            if (++done === toDelete.length) res.json({ status: 'success', deleted: done });
+        }));
+    });
+});
+
+// ─── Media (video + audio) ────────────────────────────────────────────────
+app.post('/upload-media', uploadMedia.single('file'), (req, res) => {
+    if (!req.file) return res.status(400).json({ status: 'error', message: 'No file' });
+    console.log('Media received:', req.file.filename, `(${Math.round(req.file.size/1024)}KB)`);
+    res.json({ status: 'success', file: req.file.filename });
+});
+
+app.get('/media', (req, res) => {
+    fs.readdir(mediaDir, (err, files) => {
+        if (err) return res.status(500).json({ error: 'Could not list' });
+        const result = files.map(f => ({
+            name: f,
+            type: f.endsWith('.mp4') && f.startsWith('video') ? 'video'
+                : f.endsWith('.m4a') || f.startsWith('audio') ? 'audio' : 'unknown',
+            url: `/media-files/${f}`
+        }));
+        res.json({ files: result.reverse() });
+    });
+});
+
+app.use('/media-files', express.static(mediaDir));
+
+app.delete('/media/:filename', (req, res) => {
+    const name = path.basename(req.params.filename);
+    fs.unlink(path.join(mediaDir, name), err => {
+        if (err) return res.status(404).json({ status: 'error' });
+        res.json({ status: 'success' });
+    });
+});
+
+// ─── Live preview ─────────────────────────────────────────────────────────
 app.post('/live-preview', liveUpload.single('photo'), (req, res) => {
-    if (!req.file) {
-        return res.status(400).json({ status: 'error', message: 'No file received' });
-    }
-    fs.writeFile(path.join(uploadDir, 'live.jpg'), req.file.buffer, (err) => {
+    if (!req.file) return res.status(400).json({ status: 'error' });
+    fs.writeFile(path.join(uploadDir, 'live.jpg'), req.file.buffer, err => {
         if (err) return res.status(500).json({ status: 'error' });
         res.json({ status: 'success' });
     });
 });
 
-// Dashboard yahan se baar-baar fetch karega live frame dekhne ke liye
 app.get('/live-preview', (req, res) => {
-    const filePath = path.join(uploadDir, 'live.jpg');
-    if (!fs.existsSync(filePath)) {
-        return res.status(404).send('No live preview yet');
-    }
-    res.sendFile(filePath);
+    const f = path.join(uploadDir, 'live.jpg');
+    if (!fs.existsSync(f)) return res.status(404).send('No live preview yet');
+    res.sendFile(f);
 });
 
-// Ek specific photo view karne ke liye
-app.use('/uploads', express.static(uploadDir));
-
-// Ek photo delete karne ke liye
-app.delete('/photos/:filename', (req, res) => {
-    // path.basename() se filename sanitize karo — folder traversal (../) se bachne ke liye
-    const safeName = path.basename(req.params.filename);
-    const filePath = path.join(uploadDir, safeName);
-
-    fs.unlink(filePath, (err) => {
-        if (err) {
-            return res.status(404).json({ status: 'error', message: 'File not found' });
-        }
-        console.log('Photo deleted:', safeName);
-        res.json({ status: 'success', file: safeName });
-    });
-});
-
-// Saari photos ek saath delete karne ke liye
-app.delete('/photos', (req, res) => {
-    fs.readdir(uploadDir, (err, files) => {
-        if (err) return res.status(500).json({ status: 'error', message: 'Could not list files' });
-
-        let deleted = 0;
-        if (files.length === 0) {
-            return res.json({ status: 'success', deleted: 0 });
-        }
-
-        files.forEach((file) => {
-            fs.unlink(path.join(uploadDir, file), () => {
-                deleted++;
-                if (deleted === files.length) {
-                    console.log(`${deleted} photos deleted`);
-                    res.json({ status: 'success', deleted });
-                }
-            });
-        });
-    });
-});
-
-app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-});
+app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
